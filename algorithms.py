@@ -154,31 +154,33 @@ def _gluttony_ok(bk, totals, hist):
 
 
 @njit(cache=True)
-def _classify_kernel(arr, codes, run_gluttony, run_plain):
-    """For each case, code = index in ALGORITHMS of the first algorithm that is valid, else -1.
-    A greedy is valid exactly when it covers every need within MAX_SELECTED picks.
-    run_gluttony / run_plain=False skip those algorithms (used by the GPU path)."""
+def _classify_kernel(arr, codes, use_gluttony, use_greedy, use_normalized):
+    """For each case, code = index in ALGORITHMS of the first used algorithm that is valid,
+    else -1. A greedy is valid exactly when it covers every need within MAX_SELECTED picks."""
     n = arr.shape[1]
     totals = np.empty(n, np.int64)
     hist = np.empty(3 * max(arr.max(), 0) + 1, np.int64)
     order = np.empty(n, np.int64)
     for c in range(arr.shape[0]):
         bk = arr[c]
-        if run_gluttony and _gluttony_ok(bk, totals, hist):
+        codes[c] = -1
+        if use_gluttony and _gluttony_ok(bk, totals, hist):
             codes[c] = 0
             continue
-        if run_plain:
+        if use_greedy:
             _, done = _lazy_greedy(bk, 1, 1, 1, order, MAX_SELECTED)
             if done:
                 codes[c] = 1
                 continue
-        wa, wb, wc = _normalized_weights(*_starting_needs(bk))
-        _, done = _lazy_greedy(bk, wa, wb, wc, order, MAX_SELECTED)
-        codes[c] = 2 if done else -1
+        if use_normalized:
+            wa, wb, wc = _normalized_weights(*_starting_needs(bk))
+            _, done = _lazy_greedy(bk, wa, wb, wc, order, MAX_SELECTED)
+            if done:
+                codes[c] = 2
 
 
 @njit(parallel=True)  # parallel kernels cannot be cached
-def _classify_parallel(arr, codes, run_gluttony, run_plain):
+def _classify_parallel(arr, codes, use_gluttony, use_greedy, use_normalized):
     """_classify_kernel split into chunks across numba's threads."""
     m = arr.shape[0]
     chunks = 4 * get_num_threads()
@@ -187,7 +189,7 @@ def _classify_parallel(arr, codes, run_gluttony, run_plain):
         lo = c * size
         hi = min(m, lo + size)
         if lo < hi:
-            _classify_kernel(arr[lo:hi], codes[lo:hi], run_gluttony, run_plain)
+            _classify_kernel(arr[lo:hi], codes[lo:hi], use_gluttony, use_greedy, use_normalized)
 
 
 def _check_int64_range(arr):
@@ -249,13 +251,27 @@ ALGORITHMS = [
     ("greedy", greedy),
     ("greedy_normalized", greedy_normalized),
 ]
+ALGO_NAMES = [name for name, _ in ALGORITHMS]
 
 
-def is_valid(b):
-    """Try each algorithm in ALGORITHMS order and check its selection with b.check.
-    Return (True, name) for the first that passes, else (False, reasons) listing every failure."""
+def _use_flags(use):
+    """(use_gluttony, use_greedy, use_normalized) for a list of algorithm names; None means all."""
+    use = ALGO_NAMES if use is None else use
+    unknown = set(use) - set(ALGO_NAMES)
+    if unknown:
+        raise ValueError(f"unknown algorithms {sorted(unknown)}; choose from {ALGO_NAMES}")
+    return tuple(name in use for name in ALGO_NAMES)
+
+
+def is_valid(b, use=None):
+    """Try each algorithm in `use` (names; None means all), in ALGORITHMS order, and check its
+    selection with b.check. Return (True, name) for the first that passes, else
+    (False, reasons) listing every failure."""
+    flags = _use_flags(use)
     reasons = []
-    for name, algo in ALGORITHMS:
+    for (name, algo), on in zip(ALGORITHMS, flags):
+        if not on:
+            continue
         ok, reason = b.check(algo(b))
         if ok:
             return True, name
@@ -267,27 +283,34 @@ def is_valid(b):
 # Batch API
 # ---------------------------------------------------------------------------
 
-def classify_batch(arr):
-    """CPU batch classifier. arr: int array (m, n, 3). Returns int64 codes (m,)."""
+def classify_batch(arr, use=None):
+    """CPU batch classifier. arr: int array (m, n, 3); use: algorithm names (None means all).
+    Returns int64 codes (m,)."""
+    flags = _use_flags(use)
     arr = np.ascontiguousarray(arr, dtype=np.int64)
     codes = np.empty(arr.shape[0], np.int64)
     if len(arr):
         _check_int64_range(arr)
-        _classify_kernel(arr, codes, True, True)
+        _classify_kernel(arr, codes, *flags)
     return codes
 
 
-def classify_batch_torch(t):
-    """GPU batch classifier. t: int tensor (m, n, 3) on any torch device. Returns int64 codes (m,)
-    on the same device. Gluttony runs on the device; the cases it fails are copied to the CPU
-    and run through both greedies with the multithreaded numba kernel."""
+def classify_batch_torch(t, use=None):
+    """GPU batch classifier. t: int tensor (m, n, 3) on any torch device; use: algorithm names
+    (None means all). Returns int64 codes (m,) on the same device. Gluttony runs on the device;
+    the cases it fails are copied to the CPU and run through the greedies with the
+    multithreaded numba kernel."""
     import torch
 
+    use_gluttony, use_greedy, use_normalized = _use_flags(use)
     m, n, _ = t.shape
     k = min(MAX_SELECTED, n)
     codes = torch.zeros(m, dtype=torch.int64, device=t.device)
     if not m:
         return codes
+    if not use_gluttony:
+        left = torch.arange(m, device=t.device)
+        return _greedies_on_cpu(t, codes, left, use_greedy, use_normalized)
     if (3 * int(t.max()) + 1) * n >= 2 ** 31:
         raise OverflowError("fruit counts too large for int32 gluttony keys on the GPU")
     rev = torch.arange(n - 1, -1, -1, device=t.device, dtype=torch.int32)
@@ -306,12 +329,17 @@ def classify_batch_torch(t):
         hi = torch.where(enough, hi, mid)
     chosen = (t * (keys >= lo).unsqueeze(2)).sum(1)
     left = (~(2 * chosen >= t.sum(1)).all(1)).nonzero().squeeze(1)
+    return _greedies_on_cpu(t, codes, left, use_greedy, use_normalized)
 
-    # Both greedies on the CPU for the cases gluttony fails
+
+def _greedies_on_cpu(t, codes, left, use_greedy, use_normalized):
+    """Classify cases `left` of tensor t with the greedies on the CPU; write into codes."""
+    import torch
+
     if left.numel():
         sub = np.ascontiguousarray(t[left].cpu().numpy(), dtype=np.int64)
         _check_int64_range(sub)
         sub_codes = np.empty(len(sub), np.int64)
-        _classify_parallel(sub, sub_codes, False, True)
+        _classify_parallel(sub, sub_codes, False, use_greedy, use_normalized)
         codes[left] = torch.from_numpy(sub_codes).to(t.device)
     return codes

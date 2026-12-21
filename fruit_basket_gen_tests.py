@@ -7,7 +7,7 @@ import time
 
 import numpy as np
 
-from algorithms import ALGORITHMS, MAX_SELECTED, classify_batch, classify_batch_torch, is_valid
+from algorithms import ALGO_NAMES, MAX_SELECTED, classify_batch, classify_batch_torch, is_valid
 
 NUM_BASKETS = 100
 MAX_FRUIT = 100
@@ -18,6 +18,7 @@ CPU_FRACTION = 0.8  # fraction of CPU cores to run workers on
 MASK_BASKETS = 0  # the last MASK_BASKETS baskets of each generated case are set to all 0's
 SHRINK_ATTEMPTS = 100_000  # random-removal attempts before giving up
 LAM_RANGE = (0.003, 1.0)  # log-uniform range for per-slot Poisson removal rate
+ALGOS = list(ALGO_NAMES)  # algorithms tried on each case; a case fails if all of these fail
 
 
 class Baskets:
@@ -229,12 +230,9 @@ def random_baskets():
 # Running the search
 # ---------------------------------------------------------------------------
 
-ALGO_NAMES = [name for name, _ in ALGORITHMS]
-
-
 def _summarize(rng, out, blocks, codes):
     """Turn a batch's classifier codes into (per-algorithm pass counts, failing case, reason).
-    Counts stop at the first failing case, which is re-checked with is_valid."""
+    Counts stop at the first failing case, which is re-checked with is_valid on ALGOS."""
     codes = rng.to_numpy(codes)
     fails = np.flatnonzero(codes < 0)
     end = int(fails[0]) if fails.size else len(codes)
@@ -242,7 +240,7 @@ def _summarize(rng, out, blocks, codes):
     if not fails.size:
         return counts, None, None
     b = case_at(rng, out, blocks, end)
-    ok, reason = is_valid(b)
+    ok, reason = is_valid(b, ALGOS)
     if ok:
         raise RuntimeError(f"batch classifier failed a case that is_valid passes with {reason}")
     return counts, b, reason
@@ -256,7 +254,7 @@ def _cpu_worker(queue, overrides):
     rng = NumpyRNG()
     while True:
         out, blocks = generate_batch(rng, BATCH)
-        result = _summarize(rng, out, blocks, classify_batch(out))
+        result = _summarize(rng, out, blocks, classify_batch(out, ALGOS))
         queue.put(result)
         if result[1] is not None:
             return
@@ -264,7 +262,7 @@ def _cpu_worker(queue, overrides):
 
 def _cpu_results(overrides):
     """Yield batch results from CPU worker processes."""
-    classify_batch(generate_batch(NumpyRNG(), 10)[0])  # compile or load the numba kernels once
+    classify_batch(generate_batch(NumpyRNG(), 10)[0], ALGOS)  # compile or load the numba kernels once
     queue = mp.Queue()
     workers = [mp.Process(target=_cpu_worker, args=(queue, overrides), daemon=True)
                for _ in range(max(1, int((os.cpu_count() or 1) * CPU_FRACTION)))]
@@ -283,7 +281,7 @@ def _gpu_results():
     rng = TorchRNG("mps")
     while True:
         out, blocks = generate_batch(rng, GPU_BATCH)
-        yield _summarize(rng, out, blocks, classify_batch_torch(out))
+        yield _summarize(rng, out, blocks, classify_batch_torch(out, ALGOS))
 
 
 def _report(b, reason):
@@ -297,9 +295,9 @@ def _report(b, reason):
 
 
 def _still_fails(cand):
-    """Return (Baskets, reason) if every algorithm fails on cand, else None."""
+    """Return (Baskets, reason) if every algorithm in ALGOS fails on cand, else None."""
     c = Baskets(cand)
-    ok, reason = is_valid(c)
+    ok, reason = is_valid(c, ALGOS)
     return None if ok else (c, reason)
 
 
@@ -334,7 +332,7 @@ def _random_removal(b, rng):
 
 
 def shrink(b, reason):
-    """Shrink a failing case while every algorithm still fails: single-fruit removals first, then
+    """Shrink a failing case while every algorithm in ALGOS still fails: single-fruit removals first, then
     random multi-fruit removals when stuck. Report and return the final case."""
     rng = np.random.default_rng()
     step = single = multi = 0
@@ -352,7 +350,7 @@ def shrink(b, reason):
         print(f"\rShrink step {step}: Totals A={b.total_a} B={b.total_b} C={b.total_c}\033[K",
               end="", flush=True)
     print(f"\nSmallest case after {step} steps (no single fruit removal and "
-          f"{SHRINK_ATTEMPTS} random removals kept every algorithm failing):")
+          f"{SHRINK_ATTEMPTS} random removals kept every algorithm in {ALGOS} failing):")
     print(f"Successful shrinks: {single} single-fruit, {multi} random")
     _report(b, reason)
     return b
@@ -373,6 +371,7 @@ def main(limit=None, overrides=None):
     results = _gpu_results() if BACKEND == "gpu" else _cpu_results(overrides)
     totals = dict.fromkeys(ALGO_NAMES, 0)
     passed = 0
+    print(f"Algorithms: {', '.join(ALGOS)}")
     failed = None
     try:
         for counts, b, reason in results:
@@ -385,7 +384,7 @@ def main(limit=None, overrides=None):
                 failed = b, reason
                 break
             elapsed = time.perf_counter() - start
-            by_algo = " · ".join(f"{name} {100 * n / max(passed, 1):.2f}%" for name, n in totals.items())
+            by_algo = " · ".join(f"{name} {100 * totals[name] / max(passed, 1):.2f}%" for name in ALGOS)
             print(f"\rPassed: {passed:,}  {passed / elapsed:,.0f} cases/s  {_fmt_elapsed(elapsed)}  ({by_algo})\033[K",
                   end="", flush=True)
             if limit is not None and passed >= limit:
@@ -402,7 +401,7 @@ def main(limit=None, overrides=None):
 
 # Settings that can be overridden from the command line, e.g. --max-fruit 10 --backend gpu
 SETTINGS = ["BACKEND", "NUM_BASKETS", "MAX_FRUIT", "BATCH", "GPU_BATCH", "CPU_FRACTION",
-            "MASK_BASKETS", "SHRINK_ATTEMPTS", "LAM_RANGE", "GENERATORS"]
+            "MASK_BASKETS", "SHRINK_ATTEMPTS", "LAM_RANGE", "GENERATORS", "ALGOS"]
 GENERATORS_BY_NAME = {name[len("_gen_"):]: fn for name, fn in globals().items() if name.startswith("_gen_")}
 
 
@@ -417,7 +416,7 @@ def apply_overrides(overrides):
 
 def _parse_args():
     import argparse
-    parser = argparse.ArgumentParser(description="Search random cases for one that every algorithm fails.")
+    parser = argparse.ArgumentParser(description="Search random cases for one that every selected algorithm fails.")
     parser.add_argument("--limit", type=int, help="stop after this many passing cases")
     defaults = {name: globals()[name] for name in SETTINGS}
     defaults["GENERATORS"] = [g.__name__[len("_gen_"):] for g in GENERATORS]
@@ -431,6 +430,10 @@ def _parse_args():
         elif name == "GENERATORS":
             parser.add_argument(flag, nargs="+", choices=list(GENERATORS_BY_NAME), default=default, metavar="NAME",
                                 help=f"generators to use, from: {' '.join(GENERATORS_BY_NAME)} (default: {' '.join(default)})")
+        elif name == "ALGOS":
+            parser.add_argument(flag, nargs="+", choices=ALGO_NAMES, default=default, metavar="NAME",
+                                help=f"algorithms to try on each case, from: {' '.join(ALGO_NAMES)} "
+                                     f"(default: {' '.join(default)})")
         else:
             parser.add_argument(flag, type=type(default), default=default, help=f"default: {default}")
     args = vars(parser.parse_args())
