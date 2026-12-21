@@ -10,10 +10,10 @@ import numpy as np
 from algorithms import ALGO_NAMES, MAX_SELECTED, classify_batch, classify_batch_torch, is_valid
 
 NUM_BASKETS = 100
-MAX_FRUIT = 100
-BACKEND = "cpu"  # "gpu": torch on the Apple GPU (MPS) plus multithreaded numba, or "cpu": numba worker processes
+MAX_FRUIT = 1000
+BACKEND = "gpu"  # "gpu": torch on the Apple GPU (MPS) plus multithreaded numba, or "cpu": numba worker processes
 BATCH = 5000  # cases per batch for each CPU worker
-GPU_BATCH = 200_000  # cases per batch on the GPU
+GPU_BATCH = 1_600_000  # cases per batch on the GPU
 CPU_FRACTION = 0.8  # fraction of CPU cores to run workers on
 MASK_BASKETS = 0  # the last MASK_BASKETS baskets of each generated case are set to all 0's
 SHRINK_ATTEMPTS = 100_000  # random-removal attempts before giving up

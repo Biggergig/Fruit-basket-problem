@@ -107,6 +107,39 @@ def _lazy_greedy(bk, wa, wb, wc, order, max_picks):
 
 
 @njit(cache=True)
+def _greedy_remaining(bk, order, max_picks):
+    """Greedy weighted by how much of each fruit's target is still unfilled. Each step, every
+    unpicked basket's value is recomputed and the highest is picked, ties to the lower index:
+        value = sum over fruits of  min(x, need)/start  *  need/start
+    i.e. the normalized contribution times the unfilled fraction (20% filled -> x0.8).
+    Values are float64: exact integers would need about start**6 and overflow int64.
+    Returns (number of picks, whether every need is covered)."""
+    n = bk.shape[0]
+    na, nb, nc = _starting_needs(bk)
+    sa2 = float(max(na, 1)) ** 2
+    sb2 = float(max(nb, 1)) ** 2
+    sc2 = float(max(nc, 1)) ** 2
+    picked = np.zeros(n, np.bool_)
+    picks = 0
+    while (na > 0 or nb > 0 or nc > 0) and picks < max_picks:
+        best, best_v = -1, -1.0
+        for i in range(n):
+            if not picked[i]:
+                v = (min(bk[i, 0], na) * na) / sa2 + (min(bk[i, 1], nb) * nb) / sb2 \
+                    + (min(bk[i, 2], nc) * nc) / sc2
+                if v > best_v:
+                    best, best_v = i, v
+        picked[best] = True
+        order[picks] = best
+        picks += 1
+        x, y, z = bk[best, 0], bk[best, 1], bk[best, 2]
+        na = na - x if na > x else 0
+        nb = nb - y if nb > y else 0
+        nc = nc - z if nc > z else 0
+    return picks, na == 0 and nb == 0 and nc == 0
+
+
+@njit(cache=True)
 def _gluttony_keys(bk, keys):
     """Fill keys with total fruit * n + (n-1-index): larger total first, ties to the lower index."""
     n = bk.shape[0]
@@ -154,7 +187,7 @@ def _gluttony_ok(bk, totals, hist):
 
 
 @njit(cache=True)
-def _classify_kernel(arr, codes, use_gluttony, use_greedy, use_normalized):
+def _classify_kernel(arr, codes, use_gluttony, use_greedy, use_normalized, use_remaining):
     """For each case, code = index in ALGORITHMS of the first used algorithm that is valid,
     else -1. A greedy is valid exactly when it covers every need within MAX_SELECTED picks."""
     n = arr.shape[1]
@@ -177,10 +210,15 @@ def _classify_kernel(arr, codes, use_gluttony, use_greedy, use_normalized):
             _, done = _lazy_greedy(bk, wa, wb, wc, order, MAX_SELECTED)
             if done:
                 codes[c] = 2
+                continue
+        if use_remaining:
+            _, done = _greedy_remaining(bk, order, MAX_SELECTED)
+            if done:
+                codes[c] = 3
 
 
 @njit(parallel=True)  # parallel kernels cannot be cached
-def _classify_parallel(arr, codes, use_gluttony, use_greedy, use_normalized):
+def _classify_parallel(arr, codes, use_gluttony, use_greedy, use_normalized, use_remaining):
     """_classify_kernel split into chunks across numba's threads."""
     m = arr.shape[0]
     chunks = 4 * get_num_threads()
@@ -189,7 +227,7 @@ def _classify_parallel(arr, codes, use_gluttony, use_greedy, use_normalized):
         lo = c * size
         hi = min(m, lo + size)
         if lo < hi:
-            _classify_kernel(arr[lo:hi], codes[lo:hi], use_gluttony, use_greedy, use_normalized)
+            _classify_kernel(arr[lo:hi], codes[lo:hi], use_gluttony, use_greedy, use_normalized, use_remaining)
 
 
 def _check_int64_range(arr):
@@ -236,6 +274,15 @@ def greedy_normalized(b, order=None):
     return _run_greedy(b, lambda bk: _normalized_weights(*_starting_needs(bk)), order)
 
 
+def greedy_remaining(b, order=None):
+    """Greedy with each fruit normalized by its starting need and weighted by the fraction of
+    that need still unfilled: value = sum over fruits of min(x, need)/start * need/start."""
+    bk = _array(b)
+    out = np.empty(len(bk), np.int64)
+    picks, _ = _greedy_remaining(bk, out, len(bk))
+    return _selection(len(bk), out[:picks].tolist(), order)
+
+
 def gluttony(b, order=None):
     """Select the MAX_SELECTED baskets with the most total fruit, ties to the lower index."""
     bk = _array(b)
@@ -250,12 +297,13 @@ ALGORITHMS = [
     ("gluttony", gluttony),
     ("greedy", greedy),
     ("greedy_normalized", greedy_normalized),
+    ("greedy_remaining", greedy_remaining),
 ]
 ALGO_NAMES = [name for name, _ in ALGORITHMS]
 
 
 def _use_flags(use):
-    """(use_gluttony, use_greedy, use_normalized) for a list of algorithm names; None means all."""
+    """One on/off flag per entry of ALGORITHMS for a list of algorithm names; None means all."""
     use = ALGO_NAMES if use is None else use
     unknown = set(use) - set(ALGO_NAMES)
     if unknown:
@@ -302,7 +350,7 @@ def classify_batch_torch(t, use=None):
     multithreaded numba kernel."""
     import torch
 
-    use_gluttony, use_greedy, use_normalized = _use_flags(use)
+    use_gluttony, *greedy_flags = _use_flags(use)
     m, n, _ = t.shape
     k = min(MAX_SELECTED, n)
     codes = torch.zeros(m, dtype=torch.int64, device=t.device)
@@ -310,7 +358,7 @@ def classify_batch_torch(t, use=None):
         return codes
     if not use_gluttony:
         left = torch.arange(m, device=t.device)
-        return _greedies_on_cpu(t, codes, left, use_greedy, use_normalized)
+        return _greedies_on_cpu(t, codes, left, greedy_flags)
     if (3 * int(t.max()) + 1) * n >= 2 ** 31:
         raise OverflowError("fruit counts too large for int32 gluttony keys on the GPU")
     rev = torch.arange(n - 1, -1, -1, device=t.device, dtype=torch.int32)
@@ -329,10 +377,10 @@ def classify_batch_torch(t, use=None):
         hi = torch.where(enough, hi, mid)
     chosen = (t * (keys >= lo).unsqueeze(2)).sum(1)
     left = (~(2 * chosen >= t.sum(1)).all(1)).nonzero().squeeze(1)
-    return _greedies_on_cpu(t, codes, left, use_greedy, use_normalized)
+    return _greedies_on_cpu(t, codes, left, greedy_flags)
 
 
-def _greedies_on_cpu(t, codes, left, use_greedy, use_normalized):
+def _greedies_on_cpu(t, codes, left, greedy_flags):
     """Classify cases `left` of tensor t with the greedies on the CPU; write into codes."""
     import torch
 
@@ -340,6 +388,6 @@ def _greedies_on_cpu(t, codes, left, use_greedy, use_normalized):
         sub = np.ascontiguousarray(t[left].cpu().numpy(), dtype=np.int64)
         _check_int64_range(sub)
         sub_codes = np.empty(len(sub), np.int64)
-        _classify_parallel(sub, sub_codes, False, use_greedy, use_normalized)
+        _classify_parallel(sub, sub_codes, False, *greedy_flags)
         codes[left] = torch.from_numpy(sub_codes).to(t.device)
     return codes

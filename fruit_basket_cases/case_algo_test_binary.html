@@ -168,25 +168,31 @@ svg text { fill: var(--muted); font-size: 10px; }
 </div>
 
 <script>
-const D = {"name": "algo_test_binary", "baskets": [[0, 0, 0], [0, 0, 1], [0, 0, 1], [0, 0, 1], [0, 0, 1], [0, 1, 0], [0, 1, 0], [0, 1, 0], [0, 1, 0], [0, 1, 0], [0, 1, 0], [0, 1, 0], [0, 1, 0], [0, 1, 0], [0, 1, 0], [0, 1, 0], [0, 1, 0], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [1, 0, 0], [1, 0, 0], [1, 0, 0], [1, 0, 0], [1, 0, 0], [1, 0, 0], [1, 0, 0], [1, 0, 1], [1, 0, 1], [1, 0, 1], [1, 0, 1], [1, 0, 1], [1, 0, 1], [1, 0, 1], [1, 0, 1], [1, 0, 1], [1, 0, 1], [1, 0, 1], [1, 0, 1], [1, 0, 1], [1, 0, 1], [1, 0, 1], [1, 0, 1], [1, 0, 1], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 1], [1, 1, 1], [1, 1, 1], [1, 1, 1], [1, 1, 1], [1, 1, 1], [1, 1, 1], [1, 1, 1], [1, 1, 1], [1, 1, 1], [1, 1, 1], [1, 1, 1]], "algos": [{"name": "gluttony", "order": [88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62], "ok": false, "reason": "A: 27 < half of 59"}, {"name": "greedy", "order": [88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 65, 66, 67, 68, 69, 70, 71, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51], "ok": true, "reason": null}, {"name": "greedy_normalized", "order": [88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27], "ok": false, "reason": "selected 53 baskets, expected at most 51"}], "default": 2, "start": [30, 36, 29], "totals": [59, 71, 57], "limit": 51};
+const D = {"name": "algo_test_binary", "baskets": [[0, 0, 0], [0, 0, 1], [0, 0, 1], [0, 0, 1], [0, 0, 1], [0, 1, 0], [0, 1, 0], [0, 1, 0], [0, 1, 0], [0, 1, 0], [0, 1, 0], [0, 1, 0], [0, 1, 0], [0, 1, 0], [0, 1, 0], [0, 1, 0], [0, 1, 0], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [1, 0, 0], [1, 0, 0], [1, 0, 0], [1, 0, 0], [1, 0, 0], [1, 0, 0], [1, 0, 0], [1, 0, 1], [1, 0, 1], [1, 0, 1], [1, 0, 1], [1, 0, 1], [1, 0, 1], [1, 0, 1], [1, 0, 1], [1, 0, 1], [1, 0, 1], [1, 0, 1], [1, 0, 1], [1, 0, 1], [1, 0, 1], [1, 0, 1], [1, 0, 1], [1, 0, 1], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 1], [1, 1, 1], [1, 1, 1], [1, 1, 1], [1, 1, 1], [1, 1, 1], [1, 1, 1], [1, 1, 1], [1, 1, 1], [1, 1, 1], [1, 1, 1], [1, 1, 1]], "algos": [{"name": "gluttony", "order": [88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62], "ok": false, "reason": "A: 27 < half of 59"}, {"name": "greedy", "order": [88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 65, 66, 67, 68, 69, 70, 71, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51], "ok": true, "reason": null}, {"name": "greedy_normalized", "order": [88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27], "ok": false, "reason": "selected 53 baskets, expected at most 51"}, {"name": "greedy_remaining", "order": [88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 48, 49, 17, 65, 66, 18, 50, 67, 19, 68, 20, 69, 21, 70, 22, 51, 71, 23, 72, 24, 73, 52, 25, 74, 26, 75, 27, 76, 53, 5], "ok": true, "reason": null}], "default": 2, "start": [30, 36, 29], "totals": [59, 71, 57], "limit": 51};
 const N = D.baskets.length, F = ["A", "B", "C"], COL = ["var(--a)", "var(--b)", "var(--c)"];
 const $ = id => document.getElementById(id);
 const fruitMax = [0, 1, 2].map(k => Math.max(1, ...D.baskets.map(b => b[k])));
 
 // Each algorithm's basket value given the remaining need, mirroring algorithms.py; each picks the
-// highest value next, ties to the lower index. Values are exact integers; `scale` is the display divisor.
-// Normalized greedy is scaled by the product of the starting needs, like algorithms.greedy_normalized().
-const DIV = D.start.map(s => s || 1);
-const W = [DIV[1] * DIV[2], DIV[0] * DIV[2], DIV[0] * DIV[1]];
+// highest value next, ties to the lower index. Values are exact integers; scale(need) is the display
+// divisor. Normalized greedy divides each fruit by its starting need, so like algorithms.py it
+// scales by the product of the starting needs (a need of 0 contributes 0; divisor 1).
+const divisors = need => need.map(x => x || 1);
+const weights = d => [d[1] * d[2], d[0] * d[2], d[0] * d[1]];
+const product = d => d[0] * d[1] * d[2];
+const START = divisors(D.start);
 const capped = (b, need, w) => b.reduce((v, x, k) => v + Math.min(x, need[k]) * w[k], 0);
 const VALUES = {
-  gluttony: {value: b => b[0] + b[1] + b[2], scale: 1},
-  greedy: {value: (b, need) => capped(b, need, [1, 1, 1]), scale: 1},
-  greedy_normalized: {value: (b, need) => capped(b, need, W), scale: DIV[0] * DIV[1] * DIV[2]},
+  gluttony: {value: b => b[0] + b[1] + b[2], scale: () => 1},
+  greedy: {value: (b, need) => capped(b, need, [1, 1, 1]), scale: () => 1},
+  greedy_normalized: {value: (b, need) => capped(b, need, weights(START)), scale: () => product(START)},
+  // float, computed in the same order as algorithms._greedy_remaining: normalized amount times unfilled fraction
+  greedy_remaining: {value: (b, need) => b.reduce((v, x, k) => v + (Math.min(x, need[k]) * need[k]) / (START[k] * START[k]), 0),
+                     scale: () => 1},
 };
 let A, V, K, algoWalk;   // selected algorithm, its value rule, its pick count, and its replay
 const valueInt = (b, need) => V.value(b, need);
-const fmt = v => (Math.round(v / V.scale * 1000) / 1000).toString();
+const fmt = (v, need) => (Math.round(v / V.scale(need) * 1000) / 1000).toString();
 
 // Replay a pick sequence: needs[j] = remaining need after j picks, vals[j] = value of pick j+1 when picked.
 function walk(seq) {
@@ -211,7 +217,7 @@ $("algos").innerHTML = D.algos.map((a, i) => `<button class="algo ${a.ok ? "ok" 
 $("algos").addEventListener("click", e => { const btn = e.target.closest("button"); if (btn) setAlgo(+btn.dataset.i); });
 function setAlgo(i) {
   stop();
-  A = D.algos[i]; V = VALUES[A.name] || {value: () => 0, scale: 1};
+  A = D.algos[i]; V = VALUES[A.name] || {value: () => 0, scale: () => 1};
   K = A.order.length; algoWalk = walk(A.order);
   mode = "timeline"; t = 0; manual = [];
   document.querySelectorAll(".algo").forEach((btn, j) => btn.classList.toggle("active", j === i));
@@ -254,7 +260,7 @@ function showTip(e, i) {
   const seq = seqNow(), pos = seq.indexOf(i), b = D.baskets[i], tip = $("tip");
   const need = walk(seq).needs[seq.length];
   tip.innerHTML = `<b>Basket ${i}</b><br>A ${b[0]} · B ${b[1]} · C ${b[2]}<br>` +
-    (pos >= 0 ? `selected at pick ${pos + 1}` : `value now: ${fmt(valueInt(b, need))}`) +
+    (pos >= 0 ? `selected at pick ${pos + 1}` : `value now: ${fmt(valueInt(b, need), need)}`) +
     `<br><span style="color:var(--muted)">click to ${pos >= 0 && mode === "manual" ? "remove" : "add"}${mode === "timeline" ? " (starts manual mode)" : ""}</span>`;
   tip.style.display = "block";
   tip.style.left = Math.min(e.clientX + 14, innerWidth - tip.offsetWidth - 8) + "px";
@@ -343,7 +349,7 @@ function render(prevLen = -1) {
   $("detailTitle").textContent = done ? "Result" : mode === "timeline" ? "Next pick" : `${A.name} would pick next`;
   if (!done) {
     const b = D.baskets[next], after = need.map((x, k) => Math.max(0, x - b[k]));
-    $("detail").innerHTML = `Pick ${n + 1}: <b>basket ${next}</b> [${b.join(", ")}], value <b>${fmt(vals[next])}</b><br>` +
+    $("detail").innerHTML = `Pick ${n + 1}: <b>basket ${next}</b> [${b.join(", ")}], value <b>${fmt(vals[next], need)}</b><br>` +
       `need [${need.join(", ")}] → [${after.join(", ")}]`;
   } else if (mode === "timeline") {
     $("detail").innerHTML = `${A.name} picked <b>${K}</b> baskets: <b>${A.ok ? "valid" : "invalid"}</b>` +
@@ -363,9 +369,9 @@ function render(prevLen = -1) {
   $("stepLabel").textContent = (manualMode ? `${n} picked (manual)` : `${t} / ${K} picked`) + (over ? ` (over ${D.limit})` : "");
 
   // Pick log: the algorithm's full order in timeline mode, the current sequence in manual mode.
-  const rows = manualMode ? seq : A.order, rv = manualMode ? st.vals : algoWalk.vals;
+  const rows = manualMode ? seq : A.order, rw = manualMode ? st : algoWalk;
   $("log").innerHTML = rows.map((i, j) => `<tr class="${manualMode ? "" : "jump"}${!manualMode && j + 1 === t || manualMode && j + 1 === n ? " cur" : ""}" data-step="${j + 1}">` +
-    `<td>${j + 1}</td><td>${i}</td><td>[${D.baskets[i].join(", ")}]</td><td>${fmt(rv[j])}</td><td>${byAlgo(j) ? A.name : "you"}</td></tr>`).join("");
+    `<td>${j + 1}</td><td>${i}</td><td>[${D.baskets[i].join(", ")}]</td><td>${fmt(rw.vals[j], rw.needs[j])}</td><td>${byAlgo(j) ? A.name : "you"}</td></tr>`).join("");
   const cur = document.querySelector("#log tr.cur");
   if (cur) cur.scrollIntoView({block: "nearest"});
 
