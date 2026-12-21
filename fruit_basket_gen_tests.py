@@ -356,6 +356,12 @@ def shrink(b, reason):
     return b
 
 
+def _fmt_share(name, n, passed):
+    """'name 12.34%'; a share that rounds to 0.00% also shows its case count."""
+    pct = f"{100 * n / max(passed, 1):.2f}%"
+    return f"{name} {pct}" + (f" ({n:,} case{'' if n == 1 else 's'})" if pct == "0.00%" else "")
+
+
 def _fmt_elapsed(seconds):
     m, s = divmod(int(seconds), 60)
     h, m = divmod(m, 60)
@@ -387,7 +393,7 @@ def main(limit=None, overrides=None):
                 failed = b, reason
                 break
             elapsed = time.perf_counter() - start
-            by_algo = " · ".join(f"{name} {100 * totals[name] / max(passed, 1):.2f}%" for name in ALGOS)
+            by_algo = " › ".join(_fmt_share(name, totals[name], passed) for name in ALGOS)
             print(f"\rPassed: {passed:,}  {passed / elapsed:,.0f} cases/s  {_fmt_elapsed(elapsed)}  ({by_algo})\033[K",
                   end="", flush=True)
             if limit is not None and passed >= limit:
