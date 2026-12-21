@@ -1,4 +1,4 @@
-"""Write an interactive HTML visualization of what the normalized greedy algorithm picks for one test case.
+"""Write an interactive HTML visualization of what each algorithm picks for one test case.
 
 Usage:
     python3 visualize_greedy.py "[[25, 15, 0], [20, 15, 0], ...]" NAME
@@ -6,7 +6,8 @@ Usage:
 The case is a list of NUM_BASKETS [A, B, C] baskets, in the same format that
 fruit_basket_gen_tests.py prints. The HTML file is written to fruit_basket_cases/case_NAME.html.
 
-In the page, scrub the timeline to replay greedy's picks. Click any basket to branch off
+In the page, choose an algorithm at the top (outlined green if its selection is valid, red if
+not), then scrub the timeline to replay its picks. Click any basket to branch off
 into manual mode from the current step, then click baskets to add or remove them.
 "Back to timeline" returns to the step you branched from.
 """
@@ -15,18 +16,26 @@ import json
 import os
 import sys
 
-from algorithms import MAX_SELECTED, greedy_normalized
+from algorithms import ALGORITHMS, MAX_SELECTED
 from fruit_basket_gen_tests import Baskets
 
 OUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fruit_basket_cases")
 
 
+DEFAULT_ALGORITHM = "greedy_normalized"
+
+
 def build_data(b, name):
-    order = []
-    ok, reason = b.check(greedy_normalized(b, order))
-    return {"name": name, "baskets": b.baskets, "order": order,
+    algos = []
+    for algo_name, algo in ALGORITHMS:
+        order = []
+        ok, reason = b.check(algo(b, order))
+        algos.append({"name": algo_name, "order": order, "ok": ok, "reason": reason})
+    names = [a["name"] for a in algos]
+    return {"name": name, "baskets": b.baskets, "algos": algos,
+            "default": names.index(DEFAULT_ALGORITHM) if DEFAULT_ALGORITHM in names else 0,
             "start": [(t + 1) // 2 for t in (b.total_a, b.total_b, b.total_c)],
-            "totals": [b.total_a, b.total_b, b.total_c], "ok": ok, "reason": reason, "limit": MAX_SELECTED}
+            "totals": [b.total_a, b.total_b, b.total_c], "limit": MAX_SELECTED}
 
 
 def main():
@@ -41,8 +50,9 @@ def main():
     with open(path, "w") as fh:
         fh.write(HTML.replace("__DATA__", json.dumps(data)))
 
-    result = "valid" if data["ok"] else f"invalid ({data['reason']})"
-    print(f"Greedy picked {len(data['order'])} baskets: {result}")
+    for a in data["algos"]:
+        result = "valid" if a["ok"] else f"invalid ({a['reason']})"
+        print(f"{a['name']} picked {len(a['order'])} baskets: {result}")
     print(f"Wrote {path}")
 
 
@@ -99,6 +109,11 @@ button:disabled, select:disabled, input:disabled { opacity: .4; cursor: default;
 .banner b { color: var(--ink); }
 .banner button { margin-left: auto; }
 .hint { color: var(--muted); margin-bottom: 16px; }
+.algos { display: flex; gap: 8px; margin-bottom: 14px; }
+.algo { border: 2px solid var(--status); font-weight: 500; }
+.algo.ok { --status: #0ca30c; }
+.algo.bad { --status: #d03b3b; }
+.algo.active, .algo.active:hover:not(:disabled) { background: var(--status); color: #ffffff; }
 
 /* Need bars */
 .need { display: grid; grid-template-columns: 18px 1fr 110px; align-items: center; gap: 8px; margin: 6px 0; }
@@ -150,6 +165,7 @@ svg text { fill: var(--muted); font-size: 10px; }
 <div class="viz-root">
   <div class="header"><h1 id="title"></h1><button id="copy" title="Copy the case as a list of lists">Copy case</button></div>
   <div class="sub num" id="sub"></div>
+  <div class="algos" id="algos"></div>
 
   <div class="controls">
     <button id="prev" title="Previous step (←)">◀</button>
@@ -163,7 +179,7 @@ svg text { fill: var(--muted); font-size: 10px; }
   </div>
   <div class="hint" id="hint">Click a basket to branch out manually from this step.</div>
   <div class="banner" id="banner" hidden>
-    <span>Manual mode: branched from greedy step <b id="branchStep"></b>. Click baskets to add or remove them.</span>
+    <span>Manual mode: branched from <b id="branchAlgo"></b> step <b id="branchStep"></b>. Click baskets to add or remove them.</span>
     <button id="back">Back to timeline</button>
   </div>
 
@@ -175,8 +191,8 @@ svg text { fill: var(--muted); font-size: 10px; }
         <span><i class="chip" style="background:var(--b)"></i>B</span>
         <span><i class="chip" style="background:var(--c)"></i>C</span>
         <span><i class="chip wash"></i>selected (number = pick order, underlined = picked by you)</span>
-        <span><i class="chip ring"></i>greedy's next pick</span>
-        <span>gray bar = greedy value now (scaled to the current max)</span>
+        <span><i class="chip ring"></i>algorithm's next pick</span>
+        <span>gray bar = algorithm's value now (scaled to the current max)</span>
       </div>
       <div class="grid" id="grid"></div>
     </div>
@@ -195,7 +211,7 @@ svg text { fill: var(--muted); font-size: 10px; }
         <span><i class="chip" style="background:var(--a)"></i>A</span>
         <span><i class="chip" style="background:var(--b)"></i>B</span>
         <span><i class="chip" style="background:var(--c)"></i>C</span>
-        <span><i class="chip line"></i>greedy</span>
+        <span><i class="chip line"></i><span id="algoLegend"></span></span>
         <span id="dashLegend" hidden><i class="chip dash"></i>your picks</span>
       </div>
       <svg id="chart" width="100%" height="240"></svg>
@@ -211,16 +227,24 @@ svg text { fill: var(--muted); font-size: 10px; }
 
 <script>
 const D = __DATA__;
-const K = D.order.length, N = D.baskets.length, F = ["A", "B", "C"], COL = ["var(--a)", "var(--b)", "var(--c)"];
+const N = D.baskets.length, F = ["A", "B", "C"], COL = ["var(--a)", "var(--b)", "var(--c)"];
 const $ = id => document.getElementById(id);
 const fruitMax = [0, 1, 2].map(k => Math.max(1, ...D.baskets.map(b => b[k])));
 
-// Value of a basket given the remaining need, normalized by each fruit's starting need.
-// Like algorithms.greedy_normalized(), compute it as an exact integer scaled by the product of the starting needs.
+// Each algorithm's basket value given the remaining need, mirroring algorithms.py; each picks the
+// highest value next, ties to the lower index. Values are exact integers; `scale` is the display divisor.
+// Normalized greedy is scaled by the product of the starting needs, like algorithms.greedy_normalized().
 const DIV = D.start.map(s => s || 1);
-const W = [DIV[1] * DIV[2], DIV[0] * DIV[2], DIV[0] * DIV[1]], SCALE = DIV[0] * DIV[1] * DIV[2];
-const valueInt = (b, need) => b.reduce((v, x, k) => v + Math.min(x, need[k]) * W[k], 0);
-const fmt = v => (Math.round(v / SCALE * 1000) / 1000).toString();
+const W = [DIV[1] * DIV[2], DIV[0] * DIV[2], DIV[0] * DIV[1]];
+const capped = (b, need, w) => b.reduce((v, x, k) => v + Math.min(x, need[k]) * w[k], 0);
+const VALUES = {
+  gluttony: {value: b => b[0] + b[1] + b[2], scale: 1},
+  greedy: {value: (b, need) => capped(b, need, [1, 1, 1]), scale: 1},
+  greedy_normalized: {value: (b, need) => capped(b, need, W), scale: DIV[0] * DIV[1] * DIV[2]},
+};
+let A, V, K, algoWalk;   // selected algorithm, its value rule, its pick count, and its replay
+const valueInt = (b, need) => V.value(b, need);
+const fmt = v => (Math.round(v / V.scale * 1000) / 1000).toString();
 
 // Replay a pick sequence: needs[j] = remaining need after j picks, vals[j] = value of pick j+1 when picked.
 function walk(seq) {
@@ -234,11 +258,29 @@ function walk(seq) {
   return {needs, vals};
 }
 const coveredOf = need => need.map((n, k) => D.start[k] ? 1 - n / D.start[k] : 1);
-const greedyWalk = walk(D.order);
 
-// State: timeline mode shows greedy's first t picks; manual mode shows the user's own sequence.
+// State: timeline mode shows the algorithm's first t picks; manual mode shows the user's own sequence.
 let mode = "timeline", t = 0, branchT = 0, manual = [], timer = null;
-const seqNow = () => mode === "timeline" ? D.order.slice(0, t) : manual;
+const seqNow = () => mode === "timeline" ? A.order.slice(0, t) : manual;
+
+// Algorithm buttons: outline = whether its selection is valid; fill = the one shown.
+$("algos").innerHTML = D.algos.map((a, i) => `<button class="algo ${a.ok ? "ok" : "bad"}" data-i="${i}"
+  title="${a.name}: ${a.order.length} baskets, ${a.ok ? "valid" : "invalid (" + a.reason + ")"}">${a.ok ? "✓" : "✗"} ${a.name}</button>`).join("");
+$("algos").addEventListener("click", e => { const btn = e.target.closest("button"); if (btn) setAlgo(+btn.dataset.i); });
+function setAlgo(i) {
+  stop();
+  A = D.algos[i]; V = VALUES[A.name] || {value: () => 0, scale: 1};
+  K = A.order.length; algoWalk = walk(A.order);
+  mode = "timeline"; t = 0; manual = [];
+  document.querySelectorAll(".algo").forEach((btn, j) => btn.classList.toggle("active", j === i));
+  $("sub").textContent = `Totals A=${D.totals[0]} B=${D.totals[1]} C=${D.totals[2]} · starting need [${D.start.join(", ")}] · ` +
+    `${A.name} picked ${K} baskets: ` + (A.ok ? "valid" : `invalid (${A.reason})`);
+  $("algoLegend").textContent = A.name;
+  $("slider").max = K;
+  $("limitTick").style.left = `${100 * Math.min(D.limit, K) / Math.max(K, 1)}%`;
+  $("limitTick").style.display = K > D.limit ? "" : "none";
+  render();
+}
 
 document.title = D.name;
 $("title").textContent = D.name;
@@ -251,8 +293,6 @@ $("copy").onclick = async () => {
   }
   $("copy").textContent = "Copied"; setTimeout(() => $("copy").textContent = "Copy case", 1200);
 };
-$("sub").textContent = `Totals A=${D.totals[0]} B=${D.totals[1]} C=${D.totals[2]} · starting need [${D.start.join(", ")}] · ` +
-  `greedy picked ${K} baskets: ` + (D.ok ? "valid" : `invalid (${D.reason})`);
 
 // Basket cards
 const cards = D.baskets.map((b, i) => {
@@ -283,7 +323,7 @@ function showTip(e, i) {
 function toggle(i) {
   if (mode === "timeline") {
     stop();
-    mode = "manual"; branchT = t; manual = D.order.slice(0, t);
+    mode = "manual"; branchT = t; manual = A.order.slice(0, t);
     if (manual.includes(i)) { render(); return; }   // clicking an already-picked basket just branches
   }
   const prevLen = manual.length, pos = manual.indexOf(i);
@@ -310,7 +350,7 @@ function drawChart(seq, st) {
   const line = (needs, k, dashed) => el("polyline", {points: needs.map((n, s) => `${X(s)},${Y(coveredOf(n)[k])}`).join(" "),
     fill: "none", stroke: COL[k], "stroke-width": 2, "stroke-linejoin": "round",
     ...(dashed ? {"stroke-dasharray": "5 4"} : {opacity: mode === "manual" ? .35 : 1})});
-  [0, 1, 2].forEach(k => line(greedyWalk.needs, k, false));
+  [0, 1, 2].forEach(k => line(algoWalk.needs, k, false));
   if (mode === "manual") [0, 1, 2].forEach(k => line(st.needs, k, true));
   el("line", {x1: X(seq.length), x2: X(seq.length), y1: T, y2: H - B, stroke: "var(--ink2)", "stroke-width": 1});
   const cov = coveredOf(st.needs[seq.length]);
@@ -323,25 +363,28 @@ function drawChart(seq, st) {
 
 // Render the current state. prevLen is the previous sequence length, used for the pick animation.
 function render(prevLen = -1) {
-  const seq = seqNow(), st = walk(seq), need = st.needs[seq.length], done = need.every(n => n === 0);
+  const seq = seqNow(), st = walk(seq), need = st.needs[seq.length], covered = need.every(n => n === 0);
+  // Timeline: the run ends after the algorithm's own picks (gluttony always picks 51).
+  // Manual: the run ends once every need is covered.
+  const done = mode === "timeline" ? t >= K : covered;
   const pos = new Map(seq.map((i, j) => [i, j + 1]));
   const vals = D.baskets.map((b, i) => pos.has(i) ? 0 : valueInt(b, need));
 
-  // Greedy's next pick from this state: highest value, ties to the lower index.
+  // The algorithm's next pick from this state: highest value, ties to the lower index.
   let next = -1;
   if (!done) vals.forEach((v, i) => { if (!pos.has(i) && (next < 0 || v > vals[next])) next = i; });
-  if (mode === "timeline" && next !== (t < K ? D.order[t] : -1)) console.warn("page argmax disagrees with greedy at step", t);
+  if (mode === "timeline" && next !== (t < K ? A.order[t] : -1)) console.warn(`page argmax disagrees with ${A.name} at step`, t);
   const maxV = Math.max(1, ...vals);
 
-  // In manual mode, a pick counts as greedy's while it still matches greedy's order from the start.
+  // In manual mode, a pick counts as the algorithm's while it still matches its order from the start.
   let agree = 0;
-  while (agree < seq.length && agree < branchT && seq[agree] === D.order[agree]) agree++;
-  const byGreedy = j => mode === "timeline" || j < agree;
+  while (agree < seq.length && agree < branchT && seq[agree] === A.order[agree]) agree++;
+  const byAlgo = j => mode === "timeline" || j < agree;
 
   cards.forEach((c, i) => {
     const p = pos.get(i);
     c.classList.toggle("selected", !!p);
-    c.classList.toggle("mine", !!p && !byGreedy(p - 1));
+    c.classList.toggle("mine", !!p && !byAlgo(p - 1));
     c.classList.toggle("next", i === next);
     c.querySelector(".pick").textContent = p || "";
     c.querySelector(".value div").style.width = p ? "0%" : (100 * vals[i] / maxV) + "%";
@@ -355,11 +398,14 @@ function render(prevLen = -1) {
   });
 
   const n = seq.length, over = n > D.limit;
-  $("detailTitle").textContent = done ? "Result" : mode === "timeline" ? "Next pick" : "Greedy would pick next";
+  $("detailTitle").textContent = done ? "Result" : mode === "timeline" ? "Next pick" : `${A.name} would pick next`;
   if (!done) {
     const b = D.baskets[next], after = need.map((x, k) => Math.max(0, x - b[k]));
     $("detail").innerHTML = `Pick ${n + 1}: <b>basket ${next}</b> [${b.join(", ")}], value <b>${fmt(vals[next])}</b><br>` +
       `need [${need.join(", ")}] → [${after.join(", ")}]`;
+  } else if (mode === "timeline") {
+    $("detail").innerHTML = `${A.name} picked <b>${K}</b> baskets: <b>${A.ok ? "valid" : "invalid"}</b>` +
+      (A.ok ? "" : ` (${A.reason})`);
   } else {
     $("detail").innerHTML = `All needs covered with <b>${n}</b> baskets: <b>${over ? "invalid" : "valid"}</b>` +
       (over ? ` (more than ${D.limit})` : "");
@@ -370,13 +416,14 @@ function render(prevLen = -1) {
   ["prev", "play", "next", "speed", "slider"].forEach(id => $(id).disabled = manualMode);
   $("banner").hidden = !manualMode; $("hint").hidden = manualMode; $("dashLegend").hidden = !manualMode;
   $("branchStep").textContent = branchT;
+  $("branchAlgo").textContent = A.name;
   $("slider").value = manualMode ? branchT : t;
   $("stepLabel").textContent = (manualMode ? `${n} picked (manual)` : `${t} / ${K} picked`) + (over ? ` (over ${D.limit})` : "");
 
-  // Pick log: greedy's full order in timeline mode, the current sequence in manual mode.
-  const rows = manualMode ? seq : D.order, rv = manualMode ? st.vals : greedyWalk.vals;
+  // Pick log: the algorithm's full order in timeline mode, the current sequence in manual mode.
+  const rows = manualMode ? seq : A.order, rv = manualMode ? st.vals : algoWalk.vals;
   $("log").innerHTML = rows.map((i, j) => `<tr class="${manualMode ? "" : "jump"}${!manualMode && j + 1 === t || manualMode && j + 1 === n ? " cur" : ""}" data-step="${j + 1}">` +
-    `<td>${j + 1}</td><td>${i}</td><td>[${D.baskets[i].join(", ")}]</td><td>${fmt(rv[j])}</td><td>${byGreedy(j) ? "greedy" : "you"}</td></tr>`).join("");
+    `<td>${j + 1}</td><td>${i}</td><td>[${D.baskets[i].join(", ")}]</td><td>${fmt(rv[j])}</td><td>${byAlgo(j) ? A.name : "you"}</td></tr>`).join("");
   const cur = document.querySelector("#log tr.cur");
   if (cur) cur.scrollIntoView({block: "nearest"});
 
@@ -393,9 +440,6 @@ function play() {
   timer = setInterval(() => { if (t >= K) stop(); else go(t + 1); }, +$("speed").value);
 }
 
-$("slider").max = K;
-$("limitTick").style.left = `${100 * Math.min(D.limit, K) / Math.max(K, 1)}%`;
-$("limitTick").style.display = K > D.limit ? "" : "none";
 $("slider").addEventListener("input", e => { stop(); go(+e.target.value); });
 $("prev").onclick = () => { stop(); go(t - 1); };
 $("next").onclick = () => { stop(); go(t + 1); };
@@ -409,7 +453,7 @@ document.addEventListener("keydown", e => {
   else if (e.key === " ") { e.preventDefault(); timer ? stop() : play(); }
 });
 addEventListener("resize", () => render());
-render();
+setAlgo(D.default);
 </script>
 </body>
 </html>

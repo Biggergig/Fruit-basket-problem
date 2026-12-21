@@ -19,6 +19,9 @@
   }
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
+.header { display: flex; align-items: baseline; gap: 12px; }
+.header button { margin-left: auto; }
 body { margin: 0; }
 .viz-root { background: var(--page); color: var(--ink); min-height: 100vh; padding: 20px 24px 40px;
   font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
@@ -97,7 +100,7 @@ svg text { fill: var(--muted); font-size: 10px; }
 </head>
 <body>
 <div class="viz-root">
-  <h1>Greedy basket picks</h1>
+  <div class="header"><h1 id="title"></h1><button id="copy" title="Copy the case as a list of lists">Copy case</button></div>
   <div class="sub num" id="sub"></div>
 
   <div class="controls">
@@ -110,7 +113,7 @@ svg text { fill: var(--muted); font-size: 10px; }
     <div class="timeline"><span class="limit-tick" id="limitTick">51</span><input type="range" id="slider" min="0" step="1"></div>
     <div class="step-label num" id="stepLabel"></div>
   </div>
-  <div class="hint" id="hint">Click any basket to branch off from this step and pick baskets by hand.</div>
+  <div class="hint" id="hint">Click a basket to branch out manually from this step.</div>
   <div class="banner" id="banner" hidden>
     <span>Manual mode: branched from greedy step <b id="branchStep"></b>. Click baskets to add or remove them.</span>
     <button id="back">Back to timeline</button>
@@ -159,13 +162,13 @@ svg text { fill: var(--muted); font-size: 10px; }
 </div>
 
 <script>
-const D = {"baskets": [[0, 0, 0], [0, 0, 1], [0, 0, 1], [0, 0, 1], [0, 0, 1], [0, 1, 0], [0, 1, 0], [0, 1, 0], [0, 1, 0], [0, 1, 0], [0, 1, 0], [0, 1, 0], [0, 1, 0], [0, 1, 0], [0, 1, 0], [0, 1, 0], [0, 1, 0], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [1, 0, 0], [1, 0, 0], [1, 0, 0], [1, 0, 0], [1, 0, 0], [1, 0, 0], [1, 0, 0], [1, 0, 1], [1, 0, 1], [1, 0, 1], [1, 0, 1], [1, 0, 1], [1, 0, 1], [1, 0, 1], [1, 0, 1], [1, 0, 1], [1, 0, 1], [1, 0, 1], [1, 0, 1], [1, 0, 1], [1, 0, 1], [1, 0, 1], [1, 0, 1], [1, 0, 1], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 1], [1, 1, 1], [1, 1, 1], [1, 1, 1], [1, 1, 1], [1, 1, 1], [1, 1, 1], [1, 1, 1], [1, 1, 1], [1, 1, 1], [1, 1, 1], [1, 1, 1]], "order": [88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27], "start": [30, 36, 29], "totals": [59, 71, 57], "ok": false, "reason": "selected 53 baskets, expected at most 51", "limit": 51};
+const D = {"name": "binary1", "baskets": [[0, 0, 0], [0, 0, 1], [0, 0, 1], [0, 0, 1], [0, 0, 1], [0, 1, 0], [0, 1, 0], [0, 1, 0], [0, 1, 0], [0, 1, 0], [0, 1, 0], [0, 1, 0], [0, 1, 0], [0, 1, 0], [0, 1, 0], [0, 1, 0], [0, 1, 0], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1], [1, 0, 0], [1, 0, 0], [1, 0, 0], [1, 0, 0], [1, 0, 0], [1, 0, 0], [1, 0, 0], [1, 0, 1], [1, 0, 1], [1, 0, 1], [1, 0, 1], [1, 0, 1], [1, 0, 1], [1, 0, 1], [1, 0, 1], [1, 0, 1], [1, 0, 1], [1, 0, 1], [1, 0, 1], [1, 0, 1], [1, 0, 1], [1, 0, 1], [1, 0, 1], [1, 0, 1], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 0], [1, 1, 1], [1, 1, 1], [1, 1, 1], [1, 1, 1], [1, 1, 1], [1, 1, 1], [1, 1, 1], [1, 1, 1], [1, 1, 1], [1, 1, 1], [1, 1, 1], [1, 1, 1]], "order": [88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27], "start": [30, 36, 29], "totals": [59, 71, 57], "ok": false, "reason": "selected 53 baskets, expected at most 51", "limit": 51};
 const K = D.order.length, N = D.baskets.length, F = ["A", "B", "C"], COL = ["var(--a)", "var(--b)", "var(--c)"];
 const $ = id => document.getElementById(id);
 const fruitMax = [0, 1, 2].map(k => Math.max(1, ...D.baskets.map(b => b[k])));
 
 // Value of a basket given the remaining need, normalized by each fruit's starting need.
-// Like greedy(), compute it as an exact integer scaled by the product of the starting needs.
+// Like algorithms.greedy_normalized(), compute it as an exact integer scaled by the product of the starting needs.
 const DIV = D.start.map(s => s || 1);
 const W = [DIV[1] * DIV[2], DIV[0] * DIV[2], DIV[0] * DIV[1]], SCALE = DIV[0] * DIV[1] * DIV[2];
 const valueInt = (b, need) => b.reduce((v, x, k) => v + Math.min(x, need[k]) * W[k], 0);
@@ -189,6 +192,17 @@ const greedyWalk = walk(D.order);
 let mode = "timeline", t = 0, branchT = 0, manual = [], timer = null;
 const seqNow = () => mode === "timeline" ? D.order.slice(0, t) : manual;
 
+document.title = D.name;
+$("title").textContent = D.name;
+const caseText = "[" + D.baskets.map(b => "[" + b.join(", ") + "]").join(", ") + "]";
+$("copy").onclick = async () => {
+  try { await navigator.clipboard.writeText(caseText); }
+  catch {  // fallback when the clipboard API is unavailable
+    const ta = document.createElement("textarea"); ta.value = caseText; document.body.appendChild(ta);
+    ta.select(); document.execCommand("copy"); ta.remove();
+  }
+  $("copy").textContent = "Copied"; setTimeout(() => $("copy").textContent = "Copy case", 1200);
+};
 $("sub").textContent = `Totals A=${D.totals[0]} B=${D.totals[1]} C=${D.totals[2]} · starting need [${D.start.join(", ")}] · ` +
   `greedy picked ${K} baskets: ` + (D.ok ? "valid" : `invalid (${D.reason})`);
 

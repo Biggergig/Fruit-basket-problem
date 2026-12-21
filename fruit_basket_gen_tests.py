@@ -372,6 +372,9 @@ def main(limit=None, overrides=None):
     totals = dict.fromkeys(ALGO_NAMES, 0)
     passed = 0
     print(f"Algorithms: {', '.join(ALGOS)}")
+    print(f"Generators: {', '.join(g.__name__[len('_gen_'):] for g in GENERATORS)}")
+    print("Settings: " + ", ".join(f"{name.lower()}={globals()[name]}" for name in
+                                   ("BACKEND", "MAX_FRUIT", "BATCH", "GPU_BATCH", "CPU_FRACTION")))
     failed = None
     try:
         for counts, b, reason in results:
