@@ -21,10 +21,10 @@ from fruit_basket_gen_tests import Baskets
 OUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fruit_basket_cases")
 
 
-def build_data(b):
+def build_data(b, name):
     order = []
     ok, reason = b.check(greedy_normalized(b, order))
-    return {"baskets": b.baskets, "order": order,
+    return {"name": name, "baskets": b.baskets, "order": order,
             "start": [(t + 1) // 2 for t in (b.total_a, b.total_b, b.total_c)],
             "totals": [b.total_a, b.total_b, b.total_c], "ok": ok, "reason": reason, "limit": MAX_SELECTED}
 
@@ -33,10 +33,10 @@ def main():
     if len(sys.argv) != 3:
         sys.exit(__doc__)
     baskets = [list(bk) for bk in ast.literal_eval(sys.argv[1])]
-    data = build_data(Baskets(baskets))
+    name = sys.argv[2].removesuffix(".html")
+    data = build_data(Baskets(baskets), name)
 
     os.makedirs(OUT_DIR, exist_ok=True)
-    name = sys.argv[2].removesuffix(".html")
     path = os.path.join(OUT_DIR, f"case_{name}.html")
     with open(path, "w") as fh:
         fh.write(HTML.replace("__DATA__", json.dumps(data)))
@@ -67,6 +67,9 @@ HTML = r"""<!DOCTYPE html>
   }
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
+.header { display: flex; align-items: baseline; gap: 12px; }
+.header button { margin-left: auto; }
 body { margin: 0; }
 .viz-root { background: var(--page); color: var(--ink); min-height: 100vh; padding: 20px 24px 40px;
   font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
@@ -145,7 +148,7 @@ svg text { fill: var(--muted); font-size: 10px; }
 </head>
 <body>
 <div class="viz-root">
-  <h1>Greedy basket picks</h1>
+  <div class="header"><h1 id="title"></h1><button id="copy" title="Copy the case as a list of lists">Copy case</button></div>
   <div class="sub num" id="sub"></div>
 
   <div class="controls">
@@ -158,7 +161,7 @@ svg text { fill: var(--muted); font-size: 10px; }
     <div class="timeline"><span class="limit-tick" id="limitTick">51</span><input type="range" id="slider" min="0" step="1"></div>
     <div class="step-label num" id="stepLabel"></div>
   </div>
-  <div class="hint" id="hint">Click any basket to branch off from this step and pick baskets by hand.</div>
+  <div class="hint" id="hint">Click a basket to branch out manually from this step.</div>
   <div class="banner" id="banner" hidden>
     <span>Manual mode: branched from greedy step <b id="branchStep"></b>. Click baskets to add or remove them.</span>
     <button id="back">Back to timeline</button>
@@ -237,6 +240,17 @@ const greedyWalk = walk(D.order);
 let mode = "timeline", t = 0, branchT = 0, manual = [], timer = null;
 const seqNow = () => mode === "timeline" ? D.order.slice(0, t) : manual;
 
+document.title = D.name;
+$("title").textContent = D.name;
+const caseText = "[" + D.baskets.map(b => "[" + b.join(", ") + "]").join(", ") + "]";
+$("copy").onclick = async () => {
+  try { await navigator.clipboard.writeText(caseText); }
+  catch {  // fallback when the clipboard API is unavailable
+    const ta = document.createElement("textarea"); ta.value = caseText; document.body.appendChild(ta);
+    ta.select(); document.execCommand("copy"); ta.remove();
+  }
+  $("copy").textContent = "Copied"; setTimeout(() => $("copy").textContent = "Copy case", 1200);
+};
 $("sub").textContent = `Totals A=${D.totals[0]} B=${D.totals[1]} C=${D.totals[2]} · starting need [${D.start.join(", ")}] · ` +
   `greedy picked ${K} baskets: ` + (D.ok ? "valid" : `invalid (${D.reason})`);
 

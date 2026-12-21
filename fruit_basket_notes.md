@@ -117,3 +117,5 @@ or as raw to copy paste
  [1, 1, 1]]
  `
 
+After debugging (`case_binary1.html`) - this fails because it over selects on the [1,0,1] baskets and by the time it fills up on A, it didn't choose enough B baskets to spread it out and there aren't enough choices left. Potentially a solution to this is weighting on how many fruit are required to get to a solution, instead of the starting number.
+

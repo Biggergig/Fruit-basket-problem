@@ -7,11 +7,14 @@ import time
 
 import numpy as np
 
-from algorithms import ALGORITHMS, MAX_SELECTED, is_valid
+from algorithms import ALGORITHMS, MAX_SELECTED, classify_batch, classify_batch_torch, is_valid
 
 NUM_BASKETS = 100
 MAX_FRUIT = 100
-BATCH = 5000
+BACKEND = "cpu"  # "gpu": torch on the Apple GPU (MPS) plus multithreaded numba, or "cpu": numba worker processes
+BATCH = 5000  # cases per batch for each CPU worker
+GPU_BATCH = 200_000  # cases per batch on the GPU
+CPU_FRACTION = 0.8  # fraction of CPU cores to run workers on
 MASK_BASKETS = 0  # the last MASK_BASKETS baskets of each generated case are set to all 0's
 SHRINK_ATTEMPTS = 100_000  # random-removal attempts before giving up
 LAM_RANGE = (0.003, 1.0)  # log-uniform range for per-slot Poisson removal rate
@@ -51,8 +54,87 @@ class Baskets:
         return True, None
 
 
-# Each generator returns (cases, params): an int array of shape (n, NUM_BASKETS, 3),
-# and either None or a list of n per-case parameter values.
+# ---------------------------------------------------------------------------
+# Random sources. The generators only use these methods, so the same generator code runs
+# on numpy arrays (CPU) or torch tensors (GPU).
+# ---------------------------------------------------------------------------
+
+class NumpyRNG:
+    def __init__(self, seed=None):
+        self.g = np.random.default_rng(seed)
+
+    def integers(self, low, high, size=None):
+        return self.g.integers(low, high, size)
+
+    def uniform(self, low, high, size):
+        return self.g.uniform(low, high, size)
+
+    def random(self, size):
+        return self.g.random(size, dtype=np.float32)
+
+    def where(self, cond, a, b):
+        return np.where(cond, a, b)
+
+    def to_int(self, x):
+        return np.asarray(x).astype(np.int64, copy=False)
+
+    def empty(self, shape):
+        return np.empty(shape, np.int64)
+
+    def split(self, n, parts):
+        """Random split of n cases among `parts` generators (each case's choice uniform)."""
+        return self.g.multinomial(n, [1 / parts] * parts).tolist()
+
+    def to_numpy(self, x):
+        return np.asarray(x)
+
+
+class TorchRNG:
+    def __init__(self, device="mps"):
+        import torch
+        self.torch, self.device = torch, torch.device(device)
+        torch.manual_seed(int.from_bytes(os.urandom(8), "little") >> 1)
+
+    def _t(self, x):
+        return x if isinstance(x, self.torch.Tensor) else self.torch.tensor(x, device=self.device)
+
+    def integers(self, low, high, size=None):
+        """Uniform ints in [low, high), with numpy-style broadcasting of low and high."""
+        low, high = self._t(low).int(), self._t(high).int()
+        if size is None:
+            size = self.torch.broadcast_shapes(low.shape, high.shape)
+        span = high - low
+        r = (self.random(size) * span).floor().int()
+        return low + self.torch.minimum(r, span - 1)  # guard against float rounding up to span
+
+    def uniform(self, low, high, size):
+        return low + (high - low) * self.random(size)
+
+    def random(self, size):
+        return self.torch.rand(size, device=self.device)
+
+    def where(self, cond, a, b):
+        return self.torch.where(cond, a, b)
+
+    def to_int(self, x):
+        return x.int()  # truncation; generator values are never negative
+
+    def empty(self, shape):
+        return self.torch.empty(shape, dtype=self.torch.int32, device=self.device)
+
+    def split(self, n, parts):
+        """Even split. A random split changes tensor shapes every batch, which makes MPS
+        about 5x slower; cases are independent, so this keeps the same generator mix."""
+        return [n // parts + (i < n % parts) for i in range(parts)]
+
+    def to_numpy(self, x):
+        return x.cpu().numpy()
+
+
+# ---------------------------------------------------------------------------
+# Generators. Each returns (cases, params): an int array of shape (n, NUM_BASKETS, 3), and
+# either None or a dict of per-case parameters, each an array (or tuple of arrays) of length n.
+# ---------------------------------------------------------------------------
 
 def _gen_uniform(rng, n):
     """Every count uniform in [0, MAX_FRUIT]."""
@@ -63,24 +145,24 @@ def _gen_sparse(rng, n):
     """Each count is zero with some probability, else uniform."""
     shape = (n, NUM_BASKETS, 3)
     p_zero = rng.uniform(0.3, 0.95, (n, 1, 1))
-    return np.where(rng.random(shape) < p_zero, 0, rng.integers(1, MAX_FRUIT + 1, shape)), None
+    return rng.where(rng.random(shape) < p_zero, 0, rng.integers(1, MAX_FRUIT + 1, shape)), None
 
 
 def _gen_skewed(rng, n):
     """Counts drawn with a power-law skew toward small values."""
     k = rng.uniform(2, 6, (n, 1, 1))
-    return (MAX_FRUIT * rng.random((n, NUM_BASKETS, 3)) ** k).astype(np.int64), None
+    return rng.to_int(MAX_FRUIT * rng.random((n, NUM_BASKETS, 3)) ** k), None
 
 
 def _gen_extremes(rng, n):
-    """Each count is either 0 or MAX_FRUIT."""
+    """Each count is either 0 or 1."""
     p_max = rng.uniform(0.05, 0.95, (n, 1, 1))
-    return np.where(rng.random((n, NUM_BASKETS, 3)) < p_max, MAX_FRUIT, 0), None
+    return rng.where(rng.random((n, NUM_BASKETS, 3)) < p_max, 2, 0), None
 
 
 def _per_type_range(rng, lo, hi):
     """Fill baskets uniformly from per-case, per-type [lo, hi] ranges of shape (n, 1, 3)."""
-    ranges = [dict(zip("ABC", zip(l, h))) for l, h in zip(lo[:, 0].tolist(), hi[:, 0].tolist())]
+    ranges = {f: (lo[:, 0, k], hi[:, 0, k]) for k, f in enumerate("ABC")}
     return rng.integers(lo, hi + 1, (len(lo), NUM_BASKETS, 3)), ranges
 
 
@@ -109,47 +191,99 @@ GENERATORS = [
 ]
 
 
-def random_baskets_batch(rng, n):
-    """Return n random Baskets, each from a randomly chosen generator."""
-    which = rng.integers(0, len(GENERATORS), n)
-    out = np.empty((n, NUM_BASKETS, 3), dtype=np.int64)
-    params = [None] * n
-    for g, gen in enumerate(GENERATORS):
-        idx = np.flatnonzero(which == g)
-        if idx.size:
-            out[idx], gen_params = gen(rng, idx.size)
-            if gen_params is not None:
-                for k, p in zip(idx.tolist(), gen_params):
-                    params[k] = p
+def generate_batch(rng, n):
+    """Generate n cases, each from a randomly chosen generator. Cases from the same generator
+    are stored contiguously. Returns (cases, blocks): cases (n, NUM_BASKETS, 3), and a list of
+    (generator index, first case, end case, generator params) for each block."""
+    out = rng.empty((n, NUM_BASKETS, 3))
+    blocks, start = [], 0
+    for g, count in enumerate(rng.split(n, len(GENERATORS))):
+        if count:
+            cases, gen_params = GENERATORS[g](rng, count)
+            out[start:start + count] = rng.to_int(cases)
+            blocks.append((g, start, start + count, gen_params))
+            start += count
     if MASK_BASKETS:
         out[:, -MASK_BASKETS:] = 0
-    return [Baskets(case, GENERATORS[g].__name__, p)
-            for case, g, p in zip(out.tolist(), which.tolist(), params)]
+    return out, blocks
+
+
+def case_at(rng, out, blocks, k):
+    """Build the Baskets object for case k of a generated batch."""
+    g, start, _, gen_params = next(blk for blk in blocks if blk[1] <= k < blk[2])
+    p = None
+    if gen_params is not None:
+        get = lambda a: rng.to_numpy(a[k - start]).tolist()
+        p = {name: tuple(map(get, v)) if isinstance(v, tuple) else get(v)
+             for name, v in gen_params.items()}
+    return Baskets(rng.to_numpy(out[k]).tolist(), GENERATORS[g].__name__, p)
 
 
 def random_baskets():
     """Return a single random Baskets instance."""
-    return random_baskets_batch(np.random.default_rng(), 1)[0]
+    rng = NumpyRNG()
+    return case_at(rng, *generate_batch(rng, 1), 0)
 
+
+# ---------------------------------------------------------------------------
+# Running the search
+# ---------------------------------------------------------------------------
 
 ALGO_NAMES = [name for name, _ in ALGORITHMS]
 
 
-def _worker(queue):
-    """Run batches forever, reporting per-algorithm pass counts (which algorithm in is_valid
-    proved each case); report and stop on first failure."""
+def _summarize(rng, out, blocks, codes):
+    """Turn a batch's classifier codes into (per-algorithm pass counts, failing case, reason).
+    Counts stop at the first failing case, which is re-checked with is_valid."""
+    codes = rng.to_numpy(codes)
+    fails = np.flatnonzero(codes < 0)
+    end = int(fails[0]) if fails.size else len(codes)
+    counts = dict(zip(ALGO_NAMES, np.bincount(codes[:end], minlength=len(ALGO_NAMES)).tolist()))
+    if not fails.size:
+        return counts, None, None
+    b = case_at(rng, out, blocks, end)
+    ok, reason = is_valid(b)
+    if ok:
+        raise RuntimeError(f"batch classifier failed a case that is_valid passes with {reason}")
+    return counts, b, reason
+
+
+def _cpu_worker(queue, overrides):
+    """Run batches forever, reporting results; stop after the first failure."""
+    apply_overrides(overrides)  # worker processes re-import this module, so re-apply the settings
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     gc.disable()  # no reference cycles are created; GC only slows list building
-    rng = np.random.default_rng()
+    rng = NumpyRNG()
     while True:
-        counts = dict.fromkeys(ALGO_NAMES, 0)
-        for b in random_baskets_batch(rng, BATCH):
-            ok, info = is_valid(b)
-            if not ok:
-                queue.put((counts, b, info))
-                return
-            counts[info] += 1
-        queue.put((counts, None, None))
+        out, blocks = generate_batch(rng, BATCH)
+        result = _summarize(rng, out, blocks, classify_batch(out))
+        queue.put(result)
+        if result[1] is not None:
+            return
+
+
+def _cpu_results(overrides):
+    """Yield batch results from CPU worker processes."""
+    classify_batch(generate_batch(NumpyRNG(), 10)[0])  # compile or load the numba kernels once
+    queue = mp.Queue()
+    workers = [mp.Process(target=_cpu_worker, args=(queue, overrides), daemon=True)
+               for _ in range(max(1, int((os.cpu_count() or 1) * CPU_FRACTION)))]
+    for w in workers:
+        w.start()
+    try:
+        while True:
+            yield queue.get()
+    finally:
+        for w in workers:
+            w.terminate()
+
+
+def _gpu_results():
+    """Yield batch results from the GPU, generating and classifying in this process."""
+    rng = TorchRNG("mps")
+    while True:
+        out, blocks = generate_batch(rng, GPU_BATCH)
+        yield _summarize(rng, out, blocks, classify_batch_torch(out))
 
 
 def _report(b, reason):
@@ -224,21 +358,24 @@ def shrink(b, reason):
     return b
 
 
-def main(limit=None):
+def _fmt_elapsed(seconds):
+    m, s = divmod(int(seconds), 60)
+    h, m = divmod(m, 60)
+    return f"{h}h {m:02d}m {s:02d}s" if h else f"{m}m {s:02d}s" if m else f"{s}s"
+
+
+def main(limit=None, overrides=None):
     """Test random cases until one fails, or until `limit` cases pass (if given).
-    On failure, shrink the failing case."""
+    On failure, shrink the failing case. `overrides` maps setting names to new values."""
+    overrides = overrides or {}
+    apply_overrides(overrides)
     start = time.perf_counter()
-    queue = mp.Queue()
-    workers = [mp.Process(target=_worker, args=(queue,), daemon=True)
-               for _ in range(os.cpu_count()//2 or 1)]
-    for w in workers:
-        w.start()
+    results = _gpu_results() if BACKEND == "gpu" else _cpu_results(overrides)
     totals = dict.fromkeys(ALGO_NAMES, 0)
     passed = 0
     failed = None
     try:
-        while True:
-            counts, b, reason = queue.get()
+        for counts, b, reason in results:
             for name, n in counts.items():
                 totals[name] += n
             passed = sum(totals.values())
@@ -247,22 +384,61 @@ def main(limit=None):
                 _report(b, reason)
                 failed = b, reason
                 break
-            by_algo = " · ".join(f"{name} {n:,}" for name, n in totals.items())
-            print(f"\rPassed: {passed:,}  ({by_algo})\033[K", end="", flush=True)
+            elapsed = time.perf_counter() - start
+            by_algo = " · ".join(f"{name} {100 * n / max(passed, 1):.2f}%" for name, n in totals.items())
+            print(f"\rPassed: {passed:,}  {passed / elapsed:,.0f} cases/s  {_fmt_elapsed(elapsed)}  ({by_algo})\033[K",
+                  end="", flush=True)
             if limit is not None and passed >= limit:
                 print(f"\nReached limit with no failure.")
                 break
     finally:
-        for w in workers:
-            w.terminate()
-        rate = passed / (time.perf_counter() - start)
-        print(f"\n{rate:,.0f} cases/s, BATCH={BATCH}")
+        results.close()
+        elapsed = time.perf_counter() - start
+        batch = GPU_BATCH if BACKEND == "gpu" else BATCH
+        print(f"\n{passed / elapsed:,.0f} cases/s over {_fmt_elapsed(elapsed)}, BACKEND={BACKEND}, batch={batch}")
     if failed is not None:
         shrink(*failed)
 
 
-if __name__ == "__main__":
+# Settings that can be overridden from the command line, e.g. --max-fruit 10 --backend gpu
+SETTINGS = ["BACKEND", "NUM_BASKETS", "MAX_FRUIT", "BATCH", "GPU_BATCH", "CPU_FRACTION",
+            "MASK_BASKETS", "SHRINK_ATTEMPTS", "LAM_RANGE", "GENERATORS"]
+GENERATORS_BY_NAME = {name[len("_gen_"):]: fn for name, fn in globals().items() if name.startswith("_gen_")}
+
+
+def apply_overrides(overrides):
+    """Set module settings from {name: value}; GENERATORS is given as a list of generator names."""
+    for name, value in overrides.items():
+        if name == "GENERATORS":
+            GENERATORS[:] = [GENERATORS_BY_NAME[g] for g in value]
+        else:
+            globals()[name] = value
+
+
+def _parse_args():
     import argparse
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(description="Search random cases for one that every algorithm fails.")
     parser.add_argument("--limit", type=int, help="stop after this many passing cases")
-    main(parser.parse_args().limit)
+    defaults = {name: globals()[name] for name in SETTINGS}
+    defaults["GENERATORS"] = [g.__name__[len("_gen_"):] for g in GENERATORS]
+    for name, default in defaults.items():
+        flag = "--" + name.lower().replace("_", "-")
+        if name == "BACKEND":
+            parser.add_argument(flag, choices=["cpu", "gpu"], default=default, help=f"default: {default}")
+        elif name == "LAM_RANGE":
+            parser.add_argument(flag, type=float, nargs=2, default=list(default), metavar=("LO", "HI"),
+                                help=f"default: {default[0]} {default[1]}")
+        elif name == "GENERATORS":
+            parser.add_argument(flag, nargs="+", choices=list(GENERATORS_BY_NAME), default=default, metavar="NAME",
+                                help=f"generators to use, from: {' '.join(GENERATORS_BY_NAME)} (default: {' '.join(default)})")
+        else:
+            parser.add_argument(flag, type=type(default), default=default, help=f"default: {default}")
+    args = vars(parser.parse_args())
+    overrides = {name: args[name.lower()] for name in SETTINGS if args[name.lower()] != defaults[name]}
+    if "LAM_RANGE" in overrides:
+        overrides["LAM_RANGE"] = tuple(overrides["LAM_RANGE"])
+    return args["limit"], overrides
+
+
+if __name__ == "__main__":
+    main(*_parse_args())
